@@ -1,0 +1,62 @@
+export type AttendanceStatus = 'Present' | 'Absent';
+export type TodayAttendanceStatus = AttendanceStatus | 'Not Marked';
+
+export interface TodayAttendanceSummary {
+  total_registered: number;
+  total_active: number;
+  present_count: number;
+  absent_count: number;
+  remaining_count: number;
+  attendance_percentage: number;
+}
+
+export interface TodayAttendanceRow {
+  person_id: number;
+  person_code: string;
+  full_name: string;
+  mobile_number: string | null;
+  attendance_id: number | null;
+  attendance_status: TodayAttendanceStatus;
+  marked_at: string | null;
+  updated_at: string | null;
+}
+
+export interface AttendanceRecord {
+  id: number;
+  person_id: number;
+  person_code: string;
+  full_name: string;
+  person_status?: string;
+  session_id: number;
+  session_name: string;
+  attendance_date: string;
+  status: AttendanceStatus;
+  marked_at: string;
+  updated_at: string;
+  marked_by: number;
+  marked_by_username?: string;
+  audit_count?: number;
+}
+
+export interface AttendanceAuditLog {
+  id: number;
+  attendance_id: number;
+  previous_status: AttendanceStatus | null;
+  new_status: AttendanceStatus;
+  changed_by: number;
+  changed_by_username: string;
+  changed_at: string;
+  change_reason: string | null;
+}
+
+export type TopPeriod = '1m' | '3m' | '6m' | 'all';
+
+export interface TopMember {
+  person_id: number;
+  person_code: string;
+  full_name: string;
+  present_count: number;
+  total_marked: number;
+  attendance_percentage: number;
+  avg_arrival_time: string;
+}
