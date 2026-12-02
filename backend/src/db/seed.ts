@@ -1,4 +1,10 @@
-import 'dotenv/config';
+if (!process.env.VERCEL) {
+  try {
+    require('dotenv').config();
+  } catch {
+    // dotenv is optional when environment variables are injected by the host
+  }
+}
 import bcrypt from 'bcryptjs';
 import { initDatabase, query, queryOne, withTransaction } from './database';
 import { getTodayKolkataDate } from '../utils/time';

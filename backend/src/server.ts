@@ -1,4 +1,10 @@
-import 'dotenv/config';
+if (!process.env.VERCEL) {
+  try {
+    require('dotenv').config();
+  } catch {
+    // dotenv is optional when environment variables are injected by the host
+  }
+}
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
