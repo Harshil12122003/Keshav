@@ -29,7 +29,7 @@ export function getPool(): Pool {
     poolInstance = new Pool({
       connectionString,
       ssl: isLocal ? false : { rejectUnauthorized: false },
-      max: 10,
+      max: process.env.VERCEL ? 3 : 10,
       idleTimeoutMillis: 30000,
     });
   }

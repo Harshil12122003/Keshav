@@ -17,15 +17,39 @@ const PORT = Number(process.env.PORT) || 4000;
 
 app.use(
   cors({
-    origin: process.env.FRONTEND_ORIGIN || 'http://localhost:5173',
+    origin: process.env.FRONTEND_ORIGIN || (process.env.VERCEL ? true : 'http://localhost:5173'),
     credentials: true,
   })
 );
 app.use(express.json());
 app.use(cookieParser());
 
+let initPromise: Promise<void> | null = null;
+
+async function ensureInitialized(): Promise<void> {
+  if (!initPromise) {
+    initPromise = (async () => {
+      await initDatabase();
+      await seedDatabase();
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  return initPromise;
+}
+
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'baps-attendance-backend' });
+});
+
+app.use('/api', async (_req, _res, next) => {
+  try {
+    await ensureInitialized();
+    next();
+  } catch (err) {
+    next(err);
+  }
 });
 
 app.use('/api/auth', authRoutes);
@@ -37,13 +61,11 @@ app.use('/api/settings', settingsRoutes);
 
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error('Unhandled API Error:', err);
-  res.status(500).json({ error: 'Internal server error' });
+  res.status(500).json({ error: err.message || 'Internal server error' });
 });
 
 async function bootstrap() {
-  // Initialize PostgreSQL schema and seed initial admin/sessions/sample people if empty
-  await initDatabase();
-  await seedDatabase();
+  await ensureInitialized();
   startAutoAbsentScheduler();
 
   app.listen(PORT, () => {
@@ -51,7 +73,12 @@ async function bootstrap() {
   });
 }
 
-bootstrap().catch((err) => {
-  console.error('Failed to start BAPS Attendance Backend:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  bootstrap().catch((err) => {
+    console.error('Failed to start BAPS Attendance Backend:', err);
+    process.exit(1);
+  });
+}
+
+export { app };
+export default app;
