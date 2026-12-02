@@ -1,7 +1,16 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
-import { generateNextPersonCode, getDb, renumberAllPeople } from '../db/database';
+import {
+  execute,
+  generateNextPersonCode,
+  query,
+  queryOne,
+  renumberAllPeople,
+  SqlParam,
+  withTransaction,
+} from '../db/database';
 import { AuthRequest, requireAuth } from '../middleware/auth';
+import { asyncHandler } from '../utils/asyncHandler';
 import { getTodayKolkataDate } from '../utils/time';
 
 const router = Router();
@@ -26,220 +35,233 @@ const statusPatchSchema = z.object({
   status: z.enum(['Active', 'Inactive']),
 });
 
-router.get('/', (req: AuthRequest, res: Response) => {
-  const db = getDb();
-  const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
-  const status = typeof req.query.status === 'string' ? req.query.status.trim() : 'All';
+router.get(
+  '/',
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const status = typeof req.query.status === 'string' ? req.query.status.trim() : 'All';
 
-  const conditions: string[] = [];
-  const params: (string | number)[] = [];
+    const conditions: string[] = [];
+    const params: SqlParam[] = [];
 
-  if (status === 'Active' || status === 'Inactive') {
-    conditions.push('status = ?');
-    params.push(status);
-  }
+    if (status === 'Active' || status === 'Inactive') {
+      params.push(status);
+      conditions.push(`status = $${params.length}`);
+    }
 
-  if (search) {
-    conditions.push('(LOWER(person_code) LIKE LOWER(?) OR LOWER(full_name) LIKE LOWER(?) OR mobile_number LIKE ?)');
-    const like = `%${search}%`;
-    params.push(like, like, like);
-  }
+    if (search) {
+      params.push(`%${search}%`);
+      const pIdx = params.length;
+      conditions.push(
+        `(LOWER(person_code) LIKE LOWER($${pIdx}) OR LOWER(full_name) LIKE LOWER($${pIdx}) OR mobile_number LIKE $${pIdx})`
+      );
+    }
 
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const people = db
-    .prepare(`SELECT * FROM people ${whereClause} ORDER BY person_code ASC`)
-    .all(...params);
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const people = await query(`SELECT * FROM people ${whereClause} ORDER BY person_code ASC`, params);
+    const nextCode = await generateNextPersonCode();
 
-  const nextCode = generateNextPersonCode(db);
+    res.json({
+      people,
+      next_person_code: nextCode,
+    });
+  })
+);
 
-  res.json({
-    people,
-    next_person_code: nextCode,
-  });
-});
+router.post(
+  '/',
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const parsed = createPersonSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.errors[0]?.message || 'Invalid person data' });
+      return;
+    }
 
-router.post('/', (req: AuthRequest, res: Response) => {
-  const parsed = createPersonSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.errors[0]?.message || 'Invalid person data' });
-    return;
-  }
+    const { full_name, mobile_number, address, status } = parsed.data;
+    const personCode = parsed.data.person_code?.trim() || (await generateNextPersonCode());
 
-  const db = getDb();
-  const { full_name, mobile_number, address, status } = parsed.data;
-  const personCode = parsed.data.person_code?.trim() || generateNextPersonCode(db);
-
-  const existing = db
-    .prepare('SELECT id FROM people WHERE LOWER(person_code) = LOWER(?)')
-    .get(personCode);
-
-  if (existing) {
-    res.status(409).json({ error: `Person ID ${personCode} already exists` });
-    return;
-  }
-
-  const today = getTodayKolkataDate();
-  const nowIso = new Date().toISOString();
-
-  const result = db
-    .prepare(
-      `INSERT INTO people (person_code, full_name, mobile_number, address, registration_date, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      personCode.toUpperCase(),
-      full_name,
-      mobile_number || null,
-      address || null,
-      today,
-      status,
-      nowIso,
-      nowIso
+    const existing = await queryOne(
+      'SELECT id FROM people WHERE LOWER(person_code) = LOWER($1)',
+      [personCode]
     );
 
-  const created = db.prepare('SELECT * FROM people WHERE id = ?').get(Number(result.lastInsertRowid));
-  res.status(201).json({ person: created });
-});
+    if (existing) {
+      res.status(409).json({ error: `Person ID ${personCode} already exists` });
+      return;
+    }
 
-router.get('/:id', (req: AuthRequest, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'Invalid person ID' });
-    return;
-  }
+    const today = getTodayKolkataDate();
+    const nowIso = new Date().toISOString();
 
-  const db = getDb();
-  const person = db.prepare('SELECT * FROM people WHERE id = ?').get(id);
-  if (!person) {
-    res.status(404).json({ error: 'Person not found' });
-    return;
-  }
+    const created = await queryOne(
+      `INSERT INTO people (person_code, full_name, mobile_number, address, registration_date, status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING *`,
+      [
+        personCode.toUpperCase(),
+        full_name,
+        mobile_number || null,
+        address || null,
+        today,
+        status,
+        nowIso,
+        nowIso,
+      ]
+    );
 
-  const stats = db
-    .prepare(
+    res.status(201).json({ person: created });
+  })
+);
+
+router.get(
+  '/:id',
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid person ID' });
+      return;
+    }
+
+    const person = await queryOne('SELECT * FROM people WHERE id = $1', [id]);
+    if (!person) {
+      res.status(404).json({ error: 'Person not found' });
+      return;
+    }
+
+    const stats = await queryOne<{
+      total_marked: number;
+      present_count: number;
+      absent_count: number;
+    }>(
       `SELECT
-         COUNT(*) as total_marked,
-         SUM(CASE WHEN status = 'Present' THEN 1 ELSE 0 END) as present_count,
-         SUM(CASE WHEN status = 'Absent' THEN 1 ELSE 0 END) as absent_count
+         COUNT(*)::int as total_marked,
+         COALESCE(SUM(CASE WHEN status = 'Present' THEN 1 ELSE 0 END), 0)::int as present_count,
+         COALESCE(SUM(CASE WHEN status = 'Absent' THEN 1 ELSE 0 END), 0)::int as absent_count
        FROM attendance
-       WHERE person_id = ?`
-    )
-    .get(id) as { total_marked: number; present_count: number | null; absent_count: number | null };
+       WHERE person_id = $1`,
+      [id]
+    );
 
-  res.json({
-    person,
-    stats: {
-      total_marked: stats.total_marked || 0,
-      present_count: stats.present_count || 0,
-      absent_count: stats.absent_count || 0,
-      attendance_percentage:
-        stats.total_marked > 0
-          ? Math.round(((stats.present_count || 0) / stats.total_marked) * 1000) / 10
-          : 0,
-    },
-  });
-});
+    const totalMarked = stats?.total_marked || 0;
+    const presentCount = stats?.present_count || 0;
+    const absentCount = stats?.absent_count || 0;
 
-router.put('/:id', (req: AuthRequest, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'Invalid person ID' });
-    return;
-  }
+    res.json({
+      person,
+      stats: {
+        total_marked: totalMarked,
+        present_count: presentCount,
+        absent_count: absentCount,
+        attendance_percentage:
+          totalMarked > 0 ? Math.round((presentCount / totalMarked) * 1000) / 10 : 0,
+      },
+    });
+  })
+);
 
-  const parsed = updatePersonSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.errors[0]?.message || 'Invalid person data' });
-    return;
-  }
+router.put(
+  '/:id',
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid person ID' });
+      return;
+    }
 
-  const db = getDb();
-  const existing = db.prepare('SELECT id FROM people WHERE id = ?').get(id);
-  if (!existing) {
-    res.status(404).json({ error: 'Person not found' });
-    return;
-  }
+    const parsed = updatePersonSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.errors[0]?.message || 'Invalid person data' });
+      return;
+    }
 
-  const { full_name, mobile_number, address, status } = parsed.data;
-  const nowIso = new Date().toISOString();
+    const existing = await queryOne('SELECT id FROM people WHERE id = $1', [id]);
+    if (!existing) {
+      res.status(404).json({ error: 'Person not found' });
+      return;
+    }
 
-  db.prepare(
-    `UPDATE people
-     SET full_name = ?, mobile_number = ?, address = ?, status = ?, updated_at = ?
-     WHERE id = ?`
-  ).run(full_name, mobile_number || null, address || null, status, nowIso, id);
+    const { full_name, mobile_number, address, status } = parsed.data;
+    const nowIso = new Date().toISOString();
 
-  const updated = db.prepare('SELECT * FROM people WHERE id = ?').get(id);
-  res.json({ person: updated });
-});
+    const updated = await queryOne(
+      `UPDATE people
+       SET full_name = $1, mobile_number = $2, address = $3, status = $4, updated_at = $5
+       WHERE id = $6
+       RETURNING *`,
+      [full_name, mobile_number || null, address || null, status, nowIso, id]
+    );
 
-router.patch('/:id/status', (req: AuthRequest, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'Invalid person ID' });
-    return;
-  }
+    res.json({ person: updated });
+  })
+);
 
-  const parsed = statusPatchSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.errors[0]?.message || 'Invalid status' });
-    return;
-  }
+router.patch(
+  '/:id/status',
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid person ID' });
+      return;
+    }
 
-  const db = getDb();
-  const existing = db.prepare('SELECT id FROM people WHERE id = ?').get(id);
-  if (!existing) {
-    res.status(404).json({ error: 'Person not found' });
-    return;
-  }
+    const parsed = statusPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.errors[0]?.message || 'Invalid status' });
+      return;
+    }
 
-  const nowIso = new Date().toISOString();
-  db.prepare('UPDATE people SET status = ?, updated_at = ? WHERE id = ?').run(
-    parsed.data.status,
-    nowIso,
-    id
-  );
+    const existing = await queryOne('SELECT id FROM people WHERE id = $1', [id]);
+    if (!existing) {
+      res.status(404).json({ error: 'Person not found' });
+      return;
+    }
 
-  const updated = db.prepare('SELECT * FROM people WHERE id = ?').get(id);
-  res.json({ person: updated });
-});
+    const nowIso = new Date().toISOString();
+    const updated = await queryOne(
+      'UPDATE people SET status = $1, updated_at = $2 WHERE id = $3 RETURNING *',
+      [parsed.data.status, nowIso, id]
+    );
 
-router.delete('/:id', (req: AuthRequest, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'Invalid person ID' });
-    return;
-  }
+    res.json({ person: updated });
+  })
+);
 
-  const db = getDb();
-  const existing = db
-    .prepare('SELECT id, person_code, full_name FROM people WHERE id = ?')
-    .get(id) as { id: number; person_code: string; full_name: string } | undefined;
+router.delete(
+  '/:id',
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid person ID' });
+      return;
+    }
 
-  if (!existing) {
-    res.status(404).json({ error: 'Person not found' });
-    return;
-  }
+    const existing = await queryOne<{ id: number; person_code: string; full_name: string }>(
+      'SELECT id, person_code, full_name FROM people WHERE id = $1',
+      [id]
+    );
 
-  db.exec('BEGIN TRANSACTION;');
-  try {
-    db.prepare(
-      'DELETE FROM attendance_audit_logs WHERE attendance_id IN (SELECT id FROM attendance WHERE person_id = ?)'
-    ).run(id);
-    db.prepare('DELETE FROM attendance WHERE person_id = ?').run(id);
-    db.prepare('DELETE FROM people WHERE id = ?').run(id);
-    db.exec('COMMIT;');
-  } catch (err) {
-    db.exec('ROLLBACK;');
-    throw err;
-  }
+    if (!existing) {
+      res.status(404).json({ error: 'Person not found' });
+      return;
+    }
 
-  // Automatically shift remaining person numbers sequentially (001, 002, ...)
-  renumberAllPeople(db);
+    await withTransaction(async (client) => {
+      await execute(
+        'DELETE FROM attendance_audit_logs WHERE attendance_id IN (SELECT id FROM attendance WHERE person_id = $1)',
+        [id],
+        client
+      );
+      await execute('DELETE FROM attendance WHERE person_id = $1', [id], client);
+      await execute('DELETE FROM people WHERE id = $1', [id], client);
+    });
 
-  res.json({
-    message: `Removed ${existing.full_name} (${existing.person_code}) and renumbered remaining members`,
-  });
-});
+    // Automatically shift remaining person numbers sequentially (001, 002, ...)
+    await renumberAllPeople();
+
+    res.json({
+      message: `Removed ${existing.full_name} (${existing.person_code}) and renumbered remaining members`,
+    });
+  })
+);
 
 export default router;

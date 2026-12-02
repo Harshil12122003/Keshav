@@ -1,7 +1,8 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import { getDb } from './db/database';
+import { initDatabase } from './db/database';
 import { seedDatabase } from './db/seed';
 import authRoutes from './routes/auth';
 import peopleRoutes from './routes/people';
@@ -9,6 +10,7 @@ import sessionsRoutes from './routes/sessions';
 import attendanceRoutes from './routes/attendance';
 import reportsRoutes from './routes/reports';
 import settingsRoutes from './routes/settings';
+import { startAutoAbsentScheduler } from './services/autoAbsent';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -21,10 +23,6 @@ app.use(
 );
 app.use(express.json());
 app.use(cookieParser());
-
-// Initialize database and seed initial admin/sessions/sample people if empty
-getDb();
-seedDatabase();
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'baps-attendance-backend' });
@@ -42,6 +40,18 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, () => {
-  console.log(`BAPS Attendance Backend running on http://localhost:${PORT}`);
+async function bootstrap() {
+  // Initialize PostgreSQL schema and seed initial admin/sessions/sample people if empty
+  await initDatabase();
+  await seedDatabase();
+  startAutoAbsentScheduler();
+
+  app.listen(PORT, () => {
+    console.log(`BAPS Attendance Backend running on http://localhost:${PORT}`);
+  });
+}
+
+bootstrap().catch((err) => {
+  console.error('Failed to start BAPS Attendance Backend:', err);
+  process.exit(1);
 });

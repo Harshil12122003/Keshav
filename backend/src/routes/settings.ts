@@ -1,7 +1,8 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
-import { getDb, getPersonPrefix, updatePersonPrefix } from '../db/database';
+import { getPersonPrefix, updatePersonPrefix } from '../db/database';
 import { AuthRequest, requireAuth } from '../middleware/auth';
+import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
 router.use(requireAuth);
@@ -15,25 +16,29 @@ const prefixSchema = z.object({
     .regex(/^[A-Za-z0-9]+$/, 'ID prefix can only contain letters and numbers'),
 });
 
-router.get('/', (_req: AuthRequest, res: Response) => {
-  const db = getDb();
-  const person_id_prefix = getPersonPrefix(db);
-  res.json({ person_id_prefix });
-});
+router.get(
+  '/',
+  asyncHandler<AuthRequest>(async (_req, res: Response) => {
+    const person_id_prefix = await getPersonPrefix();
+    res.json({ person_id_prefix });
+  })
+);
 
-router.put('/person-prefix', (req: AuthRequest, res: Response) => {
-  const parsed = prefixSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.errors[0]?.message || 'Invalid ID prefix' });
-    return;
-  }
+router.put(
+  '/person-prefix',
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const parsed = prefixSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.errors[0]?.message || 'Invalid ID prefix' });
+      return;
+    }
 
-  const db = getDb();
-  const updatedPrefix = updatePersonPrefix(db, parsed.data.prefix);
-  res.json({
-    person_id_prefix: updatedPrefix,
-    message: `Updated ID series to ${updatedPrefix}-001... for all members`,
-  });
-});
+    const updatedPrefix = await updatePersonPrefix(parsed.data.prefix);
+    res.json({
+      person_id_prefix: updatedPrefix,
+      message: `Updated ID series to ${updatedPrefix}-001... for all members`,
+    });
+  })
+);
 
 export default router;

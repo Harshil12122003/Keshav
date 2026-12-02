@@ -1,34 +1,102 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Pool, PoolClient, QueryResult, QueryResultRow, types } from 'pg';
 
-const DATA_DIR = path.resolve(__dirname, '../../data');
-const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'baps_attendance.db');
+// Parse PostgreSQL int8 (COUNT/SUM) and numeric (ROUND/AVG) as JS numbers
+types.setTypeParser(20, (val) => (val === null ? null : Number.parseInt(val, 10)));
+types.setTypeParser(1700, (val) => (val === null ? null : Number.parseFloat(val)));
 
-let dbInstance: DatabaseSync | null = null;
+export type SqlParam = string | number | boolean | null | number[] | string[];
 
-export function getDb(): DatabaseSync {
-  if (!dbInstance) {
-    fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-    dbInstance = new DatabaseSync(DB_PATH);
-    dbInstance.exec('PRAGMA journal_mode = WAL;');
-    dbInstance.exec('PRAGMA foreign_keys = ON;');
-    runMigrations(dbInstance);
-  }
-  return dbInstance;
+export interface QueryExecutor {
+  query<T extends QueryResultRow = QueryResultRow>(
+    text: string,
+    params?: SqlParam[]
+  ): Promise<QueryResult<T>>;
 }
 
-export function runMigrations(db: DatabaseSync): void {
-  db.exec(`
+let poolInstance: Pool | null = null;
+let initialized = false;
+
+export function getPool(): Pool {
+  if (!poolInstance) {
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) {
+      throw new Error('DATABASE_URL environment variable is not set in backend/.env');
+    }
+
+    const isLocal =
+      connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
+
+    poolInstance = new Pool({
+      connectionString,
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+      max: 10,
+      idleTimeoutMillis: 30000,
+    });
+  }
+  return poolInstance;
+}
+
+export async function query<T extends QueryResultRow = QueryResultRow>(
+  text: string,
+  params: SqlParam[] = [],
+  executor: QueryExecutor = getPool()
+): Promise<T[]> {
+  const result = await executor.query<T>(text, params);
+  return result.rows;
+}
+
+export async function queryOne<T extends QueryResultRow = QueryResultRow>(
+  text: string,
+  params: SqlParam[] = [],
+  executor: QueryExecutor = getPool()
+): Promise<T | undefined> {
+  const result = await executor.query<T>(text, params);
+  return result.rows[0];
+}
+
+export async function execute(
+  text: string,
+  params: SqlParam[] = [],
+  executor: QueryExecutor = getPool()
+): Promise<QueryResult> {
+  return executor.query(text, params);
+}
+
+export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function initDatabase(): Promise<Pool> {
+  const pool = getPool();
+  if (!initialized) {
+    await runMigrations(pool);
+    initialized = true;
+  }
+  return pool;
+}
+
+export async function runMigrations(executor: QueryExecutor = getPool()): Promise<void> {
+  await executor.query(`
     CREATE TABLE IF NOT EXISTS admins (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (NOW()::TEXT)
     );
 
     CREATE TABLE IF NOT EXISTS people (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       person_code TEXT NOT NULL UNIQUE,
       full_name TEXT NOT NULL,
       mobile_number TEXT,
@@ -40,37 +108,32 @@ export function runMigrations(db: DatabaseSync): void {
     );
 
     CREATE TABLE IF NOT EXISTS sessions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       session_name TEXT NOT NULL UNIQUE,
       description TEXT,
       created_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS attendance (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      person_id INTEGER NOT NULL,
-      session_id INTEGER NOT NULL,
+      id SERIAL PRIMARY KEY,
+      person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE RESTRICT,
+      session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
       attendance_date TEXT NOT NULL,
       status TEXT NOT NULL CHECK (status IN ('Present', 'Absent')),
       marked_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
-      marked_by INTEGER NOT NULL,
-      FOREIGN KEY (person_id) REFERENCES people(id) ON DELETE RESTRICT,
-      FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE RESTRICT,
-      FOREIGN KEY (marked_by) REFERENCES admins(id) ON DELETE RESTRICT,
+      marked_by INTEGER NOT NULL REFERENCES admins(id) ON DELETE RESTRICT,
       UNIQUE (person_id, session_id, attendance_date)
     );
 
     CREATE TABLE IF NOT EXISTS attendance_audit_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      attendance_id INTEGER NOT NULL,
+      id SERIAL PRIMARY KEY,
+      attendance_id INTEGER NOT NULL REFERENCES attendance(id) ON DELETE CASCADE,
       previous_status TEXT,
       new_status TEXT NOT NULL,
-      changed_by INTEGER NOT NULL,
+      changed_by INTEGER NOT NULL REFERENCES admins(id) ON DELETE RESTRICT,
       changed_at TEXT NOT NULL,
-      change_reason TEXT,
-      FOREIGN KEY (attendance_id) REFERENCES attendance(id) ON DELETE CASCADE,
-      FOREIGN KEY (changed_by) REFERENCES admins(id) ON DELETE RESTRICT
+      change_reason TEXT
     );
 
     CREATE TABLE IF NOT EXISTS app_settings (
@@ -78,7 +141,9 @@ export function runMigrations(db: DatabaseSync): void {
       value TEXT NOT NULL
     );
 
-    INSERT OR IGNORE INTO app_settings (key, value) VALUES ('person_id_prefix', 'BAPS');
+    INSERT INTO app_settings (key, value)
+    VALUES ('person_id_prefix', 'BAPS')
+    ON CONFLICT (key) DO NOTHING;
 
     CREATE INDEX IF NOT EXISTS idx_people_code ON people(person_code);
     CREATE INDEX IF NOT EXISTS idx_people_status ON people(status);
@@ -88,10 +153,12 @@ export function runMigrations(db: DatabaseSync): void {
   `);
 }
 
-export function getPersonPrefix(db: DatabaseSync): string {
-  const row = db
-    .prepare("SELECT value FROM app_settings WHERE key = 'person_id_prefix'")
-    .get() as { value: string } | undefined;
+export async function getPersonPrefix(executor: QueryExecutor = getPool()): Promise<string> {
+  const row = await queryOne<{ value: string }>(
+    "SELECT value FROM app_settings WHERE key = 'person_id_prefix'",
+    [],
+    executor
+  );
   return row?.value || 'BAPS';
 }
 
@@ -99,72 +166,73 @@ export function normalizePrefix(raw: string): string {
   return raw.trim().replace(/-+$/, '').toUpperCase();
 }
 
-export function renumberAllPeople(db: DatabaseSync, prefixOverride?: string): void {
-  const prefix = prefixOverride ? normalizePrefix(prefixOverride) : getPersonPrefix(db);
-  const people = db
-    .prepare('SELECT id FROM people ORDER BY person_code ASC, id ASC')
-    .all() as { id: number }[];
+export async function renumberAllPeople(prefixOverride?: string): Promise<void> {
+  const prefix = prefixOverride ? normalizePrefix(prefixOverride) : await getPersonPrefix();
+  const people = await query<{ id: number }>(
+    'SELECT id FROM people ORDER BY person_code ASC, id ASC'
+  );
 
   const nowIso = new Date().toISOString();
-  const tempStmt = db.prepare('UPDATE people SET person_code = ? WHERE id = ?');
-  const finalStmt = db.prepare('UPDATE people SET person_code = ?, updated_at = ? WHERE id = ?');
 
-  db.exec('BEGIN TRANSACTION;');
-  try {
+  await withTransaction(async (client) => {
     // Two-pass update avoids transient UNIQUE constraint collisions
     for (let i = 0; i < people.length; i++) {
-      tempStmt.run(`__TMP_${people[i].id}__`, people[i].id);
+      await client.query('UPDATE people SET person_code = $1 WHERE id = $2', [
+        `__TMP_${people[i].id}__`,
+        people[i].id,
+      ]);
     }
     for (let i = 0; i < people.length; i++) {
       const code = `${prefix}-${String(i + 1).padStart(3, '0')}`;
-      finalStmt.run(code, nowIso, people[i].id);
+      await client.query('UPDATE people SET person_code = $1, updated_at = $2 WHERE id = $3', [
+        code,
+        nowIso,
+        people[i].id,
+      ]);
     }
-    db.exec('COMMIT;');
-  } catch (err) {
-    db.exec('ROLLBACK;');
-    throw err;
-  }
+  });
 }
 
-export function updatePersonPrefix(db: DatabaseSync, newPrefixRaw: string): string {
+export async function updatePersonPrefix(newPrefixRaw: string): Promise<string> {
   const prefix = normalizePrefix(newPrefixRaw);
-  db.prepare(
-    "INSERT INTO app_settings (key, value) VALUES ('person_id_prefix', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-  ).run(prefix);
-
-  // Preserve each person's existing numeric suffix when changing series prefix
-  const people = db
-    .prepare('SELECT id, person_code FROM people ORDER BY person_code ASC, id ASC')
-    .all() as { id: number; person_code: string }[];
-
   const nowIso = new Date().toISOString();
-  const tempStmt = db.prepare('UPDATE people SET person_code = ? WHERE id = ?');
-  const finalStmt = db.prepare('UPDATE people SET person_code = ?, updated_at = ? WHERE id = ?');
 
-  db.exec('BEGIN TRANSACTION;');
-  try {
+  await withTransaction(async (client) => {
+    await client.query(
+      "INSERT INTO app_settings (key, value) VALUES ('person_id_prefix', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+      [prefix]
+    );
+
+    // Preserve each person's existing numeric suffix when changing series prefix
+    const people = await query<{ id: number; person_code: string }>(
+      'SELECT id, person_code FROM people ORDER BY person_code ASC, id ASC',
+      [],
+      client
+    );
+
     for (let i = 0; i < people.length; i++) {
-      tempStmt.run(`__TMP_${people[i].id}__`, people[i].id);
+      await client.query('UPDATE people SET person_code = $1 WHERE id = $2', [
+        `__TMP_${people[i].id}__`,
+        people[i].id,
+      ]);
     }
     for (let i = 0; i < people.length; i++) {
       const match = /-(\d+)$/.exec(people[i].person_code);
       const numStr = match ? match[1].padStart(3, '0') : String(i + 1).padStart(3, '0');
-      finalStmt.run(`${prefix}-${numStr}`, nowIso, people[i].id);
+      await client.query('UPDATE people SET person_code = $1, updated_at = $2 WHERE id = $3', [
+        `${prefix}-${numStr}`,
+        nowIso,
+        people[i].id,
+      ]);
     }
-    db.exec('COMMIT;');
-  } catch (err) {
-    db.exec('ROLLBACK;');
-    throw err;
-  }
+  });
 
   return prefix;
 }
 
-export function generateNextPersonCode(db: DatabaseSync): string {
-  const prefix = getPersonPrefix(db);
-  const rows = db
-    .prepare('SELECT person_code FROM people')
-    .all() as { person_code: string }[];
+export async function generateNextPersonCode(executor: QueryExecutor = getPool()): Promise<string> {
+  const prefix = await getPersonPrefix(executor);
+  const rows = await query<{ person_code: string }>('SELECT person_code FROM people', [], executor);
 
   let maxNum = 0;
   for (const row of rows) {

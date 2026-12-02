@@ -1,5 +1,6 @@
+import 'dotenv/config';
 import bcrypt from 'bcryptjs';
-import { getDb } from './database';
+import { initDatabase, query, queryOne, withTransaction } from './database';
 import { getTodayKolkataDate } from '../utils/time';
 
 const FIRST_NAMES = [
@@ -28,26 +29,29 @@ const AREAS = [
   'Prahlad Nagar, Ahmedabad',
 ];
 
-export function seedDatabase(): void {
-  const db = getDb();
+export async function seedDatabase(): Promise<void> {
+  await initDatabase();
   const nowIso = new Date().toISOString();
   const today = getTodayKolkataDate();
 
   // 1. Seed single authorized admin if none exists
-  const adminCount = (db.prepare('SELECT COUNT(*) as cnt FROM admins').get() as { cnt: number }).cnt;
+  const adminCountRow = await queryOne<{ cnt: number }>('SELECT COUNT(*)::int as cnt FROM admins');
+  const adminCount = adminCountRow?.cnt ?? 0;
   let adminId = 1;
+
   if (adminCount === 0) {
     const defaultUsername = process.env.ADMIN_USERNAME || 'admin@baps.org';
     const defaultPassword = process.env.ADMIN_PASSWORD || 'BapsAdmin@2026';
     const hash = bcrypt.hashSync(defaultPassword, 10);
-    const res = db
-      .prepare('INSERT INTO admins (username, password_hash, created_at) VALUES (?, ?, ?)')
-      .run(defaultUsername, hash, nowIso);
-    adminId = Number(res.lastInsertRowid);
+    const inserted = await queryOne<{ id: number }>(
+      'INSERT INTO admins (username, password_hash, created_at) VALUES ($1, $2, $3) RETURNING id',
+      [defaultUsername, hash, nowIso]
+    );
+    adminId = inserted!.id;
     console.log(`Seeded admin account: ${defaultUsername}`);
   } else {
-    const existing = db.prepare('SELECT id FROM admins ORDER BY id ASC LIMIT 1').get() as { id: number };
-    adminId = existing.id;
+    const existing = await queryOne<{ id: number }>('SELECT id FROM admins ORDER BY id ASC LIMIT 1');
+    adminId = existing!.id;
   }
 
   // 2. Seed default attendance sessions (Weekly Sabha on Tuesdays + Special Event)
@@ -56,23 +60,20 @@ export function seedDatabase(): void {
     { name: 'Special Event', description: 'Festival or special utsav gathering' },
   ];
 
-  const insertSession = db.prepare(
-    'INSERT OR IGNORE INTO sessions (session_name, description, created_at) VALUES (?, ?, ?)'
-  );
   for (const s of defaultSessions) {
-    insertSession.run(s.name, s.description, nowIso);
+    await query(
+      `INSERT INTO sessions (session_name, description, created_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (session_name) DO NOTHING`,
+      [s.name, s.description, nowIso]
+    );
   }
 
   // 3. Seed 20 sample people if table is empty
-  const peopleCount = (db.prepare('SELECT COUNT(*) as cnt FROM people').get() as { cnt: number }).cnt;
+  const peopleCountRow = await queryOne<{ cnt: number }>('SELECT COUNT(*)::int as cnt FROM people');
+  const peopleCount = peopleCountRow?.cnt ?? 0;
   if (peopleCount === 0) {
-    const insertPerson = db.prepare(`
-      INSERT INTO people (person_code, full_name, mobile_number, address, registration_date, status, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    db.exec('BEGIN TRANSACTION;');
-    try {
+    await withTransaction(async (client) => {
       for (let i = 1; i <= 20; i++) {
         const code = `BAPS-${String(i).padStart(3, '0')}`;
         const first = FIRST_NAMES[(i - 1) % FIRST_NAMES.length];
@@ -81,35 +82,33 @@ export function seedDatabase(): void {
         const mobile = `98${String(10000000 + i * 7919).slice(0, 8)}`;
         const address = AREAS[(i - 1) % AREAS.length];
         const status = 'Active';
-        insertPerson.run(code, fullName, mobile, address, today, status, nowIso, nowIso);
+        await client.query(
+          `INSERT INTO people (person_code, full_name, mobile_number, address, registration_date, status, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [code, fullName, mobile, address, today, status, nowIso, nowIso]
+        );
       }
-      db.exec('COMMIT;');
-      console.log('Seeded 20 sample people (BAPS-001 to BAPS-020).');
-    } catch (err) {
-      db.exec('ROLLBACK;');
-      throw err;
-    }
+    });
+    console.log('Seeded 20 sample people (BAPS-001 to BAPS-020).');
   }
 
   // 4. Seed sample historical attendance for recent Tuesdays if attendance is empty
-  const attCount = (db.prepare('SELECT COUNT(*) as cnt FROM attendance').get() as { cnt: number }).cnt;
+  const attCountRow = await queryOne<{ cnt: number }>('SELECT COUNT(*)::int as cnt FROM attendance');
+  const attCount = attCountRow?.cnt ?? 0;
   if (attCount === 0) {
-    const weeklySession = db
-      .prepare('SELECT id FROM sessions WHERE session_name = ?')
-      .get('Weekly Sabha') as { id: number } | undefined;
-    const specialSession = db
-      .prepare('SELECT id FROM sessions WHERE session_name = ?')
-      .get('Special Event') as { id: number } | undefined;
+    const weeklySession = await queryOne<{ id: number }>(
+      'SELECT id FROM sessions WHERE session_name = $1',
+      ['Weekly Sabha']
+    );
+    const specialSession = await queryOne<{ id: number }>(
+      'SELECT id FROM sessions WHERE session_name = $1',
+      ['Special Event']
+    );
 
     if (weeklySession) {
-      const activePeople = db
-        .prepare(`SELECT id FROM people WHERE status = 'Active' ORDER BY id ASC`)
-        .all() as { id: number }[];
-
-      const insertAtt = db.prepare(`
-        INSERT OR IGNORE INTO attendance (person_id, session_id, attendance_date, status, marked_at, updated_at, marked_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `);
+      const activePeople = await query<{ id: number }>(
+        "SELECT id FROM people WHERE status = 'Active' ORDER BY id ASC"
+      );
 
       // Find the last 4 Tuesdays in Asia/Kolkata
       const tuesdayDates: string[] = [];
@@ -124,8 +123,13 @@ export function seedDatabase(): void {
         }
       }
 
-      db.exec('BEGIN TRANSACTION;');
-      try {
+      await withTransaction(async (client) => {
+        const insertSql = `
+          INSERT INTO attendance (person_id, session_id, attendance_date, status, marked_at, updated_at, marked_by)
+          VALUES ($1, $2, $3, $4, $5, $6, $7)
+          ON CONFLICT (person_id, session_id, attendance_date) DO NOTHING
+        `;
+
         for (let tIdx = 0; tIdx < tuesdayDates.length; tIdx++) {
           const dateStr = tuesdayDates[tIdx];
           for (let idx = 0; idx < activePeople.length; idx++) {
@@ -135,7 +139,7 @@ export function seedDatabase(): void {
             const markedTime = new Date(`${dateStr}T19:30:00+05:30`);
             markedTime.setSeconds(markedTime.getSeconds() + idx * 10);
             const iso = markedTime.toISOString();
-            insertAtt.run(p.id, weeklySession.id, dateStr, status, iso, iso, adminId);
+            await client.query(insertSql, [p.id, weeklySession.id, dateStr, status, iso, iso, adminId]);
           }
         }
 
@@ -145,19 +149,31 @@ export function seedDatabase(): void {
             const p = activePeople[idx];
             const status = idx % 5 === 0 ? 'Absent' : 'Present';
             const markedTime = new Date(Date.now() - (25 - idx) * 45000).toISOString();
-            insertAtt.run(p.id, specialSession.id, today, status, markedTime, markedTime, adminId);
+            await client.query(insertSql, [
+              p.id,
+              specialSession.id,
+              today,
+              status,
+              markedTime,
+              markedTime,
+              adminId,
+            ]);
           }
         }
-        db.exec('COMMIT;');
-        console.log('Seeded Tuesday Weekly Sabha and Special Event attendance.');
-      } catch (err) {
-        db.exec('ROLLBACK;');
-        throw err;
-      }
+      });
+      console.log('Seeded Tuesday Weekly Sabha and Special Event attendance.');
     }
   }
 }
 
 if (require.main === module) {
-  seedDatabase();
+  seedDatabase()
+    .then(() => {
+      console.log('Database seeding complete.');
+      process.exit(0);
+    })
+    .catch((err) => {
+      console.error('Database seeding failed:', err);
+      process.exit(1);
+    });
 }
