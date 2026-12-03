@@ -75,7 +75,11 @@ export async function seedDatabase(): Promise<void> {
     );
   }
 
-  // 3. Seed 20 sample people if table is empty
+  // 3. Seed sample people/attendance only when SEED_SAMPLE_DATA=true
+  if (process.env.SEED_SAMPLE_DATA !== 'true') {
+    return;
+  }
+
   const peopleCountRow = await queryOne<{ cnt: number }>('SELECT COUNT(*)::int as cnt FROM people');
   const peopleCount = peopleCountRow?.cnt ?? 0;
   if (peopleCount === 0) {
