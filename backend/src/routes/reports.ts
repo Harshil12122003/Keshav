@@ -242,7 +242,24 @@ router.get(
       startDate = getTodayKolkataDate(anchor);
     }
 
-    const topMembers = await query(
+    const delaySecondsExpr = `
+      CASE WHEN se.start_time IS NOT NULL THEN
+        EXTRACT(EPOCH FROM (
+          a.marked_at - ((se.event_date::text || ' ' || se.start_time::text)::timestamp AT TIME ZONE 'Asia/Kolkata')
+        ))
+      ELSE NULL END
+    `;
+
+    const topMembersRaw = await query<{
+      person_id: string;
+      person_code: string;
+      full_name: string;
+      present_count: number;
+      total_marked: number;
+      attendance_percentage: number;
+      on_time_count: number;
+      avg_delay_seconds: number | null;
+    }>(
       startDate
         ? `SELECT
              p.id AS person_id,
@@ -255,7 +272,9 @@ router.get(
                  THEN (COUNT(CASE WHEN a.status = 'Present' THEN 1 END) * 100.0) / COUNT(a.id)
                  ELSE 0
                END, 1
-             )::float AS attendance_percentage
+             )::float AS attendance_percentage,
+             COUNT(CASE WHEN a.status = 'Present' AND (${delaySecondsExpr}) <= 0 THEN 1 END)::int AS on_time_count,
+             AVG(CASE WHEN a.status = 'Present' THEN GREATEST(0, (${delaySecondsExpr})) END)::float AS avg_delay_seconds
            FROM people p
            JOIN attendance a ON a.person_id = p.id
            JOIN sabha_events se ON se.id = a.event_id
@@ -264,10 +283,9 @@ router.get(
              AND se.status = 'Completed'
              AND se.counts_for_absence = TRUE
              AND se.event_date >= $1::date
-             AND se.event_date <= $2::date
            GROUP BY p.id, p.person_code, p.full_name
            HAVING COUNT(CASE WHEN a.status = 'Present' THEN 1 END) > 0
-           ORDER BY present_count DESC, attendance_percentage DESC, p.person_code ASC
+           ORDER BY present_count DESC, attendance_percentage DESC, on_time_count DESC, avg_delay_seconds ASC NULLS LAST, p.person_code ASC
            LIMIT 5`
         : `SELECT
              p.id AS person_id,
@@ -280,7 +298,9 @@ router.get(
                  THEN (COUNT(CASE WHEN a.status = 'Present' THEN 1 END) * 100.0) / COUNT(a.id)
                  ELSE 0
                END, 1
-             )::float AS attendance_percentage
+             )::float AS attendance_percentage,
+             COUNT(CASE WHEN a.status = 'Present' AND (${delaySecondsExpr}) <= 0 THEN 1 END)::int AS on_time_count,
+             AVG(CASE WHEN a.status = 'Present' THEN GREATEST(0, (${delaySecondsExpr})) END)::float AS avg_delay_seconds
            FROM people p
            JOIN attendance a ON a.person_id = p.id
            JOIN sabha_events se ON se.id = a.event_id
@@ -290,10 +310,25 @@ router.get(
              AND se.counts_for_absence = TRUE
            GROUP BY p.id, p.person_code, p.full_name
            HAVING COUNT(CASE WHEN a.status = 'Present' THEN 1 END) > 0
-           ORDER BY present_count DESC, attendance_percentage DESC, p.person_code ASC
+           ORDER BY present_count DESC, attendance_percentage DESC, on_time_count DESC, avg_delay_seconds ASC NULLS LAST, p.person_code ASC
            LIMIT 5`,
-      startDate ? [startDate, today] : []
+      startDate ? [startDate] : []
     );
+
+    const topMembers = topMembersRaw.map((m) => {
+      const mins = m.avg_delay_seconds !== null ? Math.round(m.avg_delay_seconds / 60) : null;
+      return {
+        person_id: m.person_id,
+        person_code: m.person_code,
+        full_name: m.full_name,
+        present_count: m.present_count,
+        total_marked: m.total_marked,
+        attendance_percentage: m.attendance_percentage,
+        on_time_count: m.on_time_count,
+        avg_delay_minutes: mins,
+        punctuality_label: mins === null ? '—' : mins <= 0 ? 'On Time' : `+${mins}m late`,
+      };
+    });
 
     res.json({ period, top_members: topMembers });
   })

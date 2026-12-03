@@ -66,4 +66,7 @@ export interface TopMember {
   present_count: number;
   total_marked: number;
   attendance_percentage: number;
+  on_time_count?: number;
+  avg_delay_minutes?: number | null;
+  punctuality_label?: string;
 }

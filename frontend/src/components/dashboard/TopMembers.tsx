@@ -22,10 +22,10 @@ export function TopMembers({ members, period, onPeriodChange }: TopMembersProps)
           <Trophy className="h-4 w-4 text-saffron-600 shrink-0" />
           <div>
             <h3 className="text-sm font-semibold text-charcoal-900">
-              Top 5 Regular Members
+              Top 5 Punctual &amp; Regular Members
             </h3>
             <p className="text-xs text-charcoal-700/70">
-              Ranked by present count &amp; attendance percentage across completed Sabhas
+              Ranked by attendance &amp; on-time arrival vs Sabha start time
             </p>
           </div>
         </div>
@@ -77,7 +77,7 @@ export function TopMembers({ members, period, onPeriodChange }: TopMembersProps)
                       {m.full_name}
                     </p>
                     <p className="text-xs text-charcoal-700/75 font-mono">
-                      {m.person_code}
+                      {m.person_code} • {m.punctuality_label || '—'}
                     </p>
                   </div>
                 </div>
@@ -103,6 +103,7 @@ export function TopMembers({ members, period, onPeriodChange }: TopMembersProps)
                   <th className="py-3 px-4">Full Name</th>
                   <th className="py-3 px-4">Present</th>
                   <th className="py-3 px-4">Attendance %</th>
+                  <th className="py-3 px-4">Punctuality</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cream-200/70 text-sm">
@@ -134,6 +135,19 @@ export function TopMembers({ members, period, onPeriodChange }: TopMembersProps)
                     <td className="py-3 px-4">
                       <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                         {m.attendance_percentage}%
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-xs font-medium">
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full border ${
+                          m.punctuality_label === 'On Time'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : m.punctuality_label && m.punctuality_label !== '—'
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-cream-50 text-charcoal-700 border-cream-200'
+                        }`}
+                      >
+                        {m.punctuality_label || '—'}
                       </span>
                     </td>
                   </tr>
