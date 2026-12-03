@@ -4,13 +4,14 @@
     "backend": {
       "root": "backend",
       "framework": "express",
-      "entrypoint": "src/server.ts",
-      "installCommand": "npm install"
+      "entrypoint": "dist/server.js",
+      "installCommand": "npm install",
+      "buildCommand": "npm run build"
     },
     "frontend": {
       "root": "frontend",
       "framework": "vite",
-      "installCommand": "rm -rf node_modules package-lock.json && npm install --no-workspaces"
+      "installCommand": "rm -rf node_modules package-lock.json && npm install"
     }
   },
   "rewrites": [

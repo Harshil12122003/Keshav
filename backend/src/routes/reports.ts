@@ -1,6 +1,5 @@
 import { Router, Response } from 'express';
 import ExcelJS from 'exceljs';
-import PDFDocument from 'pdfkit';
 import { query, queryOne, SqlParam } from '../db/database';
 import { AuthRequest, requireAuth } from '../middleware/auth';
 import { asyncHandler } from '../utils/asyncHandler';
@@ -320,6 +319,8 @@ router.get(
     }
 
     if (format === 'pdf') {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const PDFDocument = require('pdfkit') as typeof import('pdfkit');
       const doc = new PDFDocument({ margin: 40, size: 'A4' });
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader(
