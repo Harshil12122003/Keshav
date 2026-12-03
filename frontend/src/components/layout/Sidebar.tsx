@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   History,
   FileBarChart2,
+  CalendarDays,
   Settings,
   LogOut,
   X,
@@ -19,6 +20,7 @@ interface SidebarProps {
 const navItems = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/take-attendance', label: 'Take Attendance', icon: ClipboardCheck },
+  { to: '/events', label: 'Sabha Events', icon: CalendarDays },
   { to: '/people', label: 'People Management', icon: Users },
   { to: '/history', label: 'Attendance History', icon: History },
   { to: '/reports', label: 'Reports & Analytics', icon: FileBarChart2 },

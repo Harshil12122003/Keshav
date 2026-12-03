@@ -1,4 +1,4 @@
-import { Router, Response } from 'express';
+import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
@@ -7,6 +7,33 @@ import { AuthRequest, COOKIE_NAME, JWT_SECRET, requireAuth } from '../middleware
 import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
+
+// Simple sliding-window in-memory rate limiter for login attempts
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MAX_LOGIN_ATTEMPTS = 20;
+
+function checkLoginRateLimit(req: Request, res: Response): boolean {
+  const ip =
+    (typeof req.headers['x-forwarded-for'] === 'string'
+      ? req.headers['x-forwarded-for'].split(',')[0].trim()
+      : req.ip) || 'unknown';
+  const now = Date.now();
+  const entry = loginAttempts.get(ip);
+
+  if (!entry || entry.resetAt <= now) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    return true;
+  }
+
+  if (entry.count >= MAX_LOGIN_ATTEMPTS) {
+    res.status(429).json({ error: 'Too many login attempts. Please try again in 15 minutes.' });
+    return false;
+  }
+
+  entry.count += 1;
+  return true;
+}
 
 const loginSchema = z.object({
   username: z.string().trim().min(1, 'Username or email is required'),
@@ -21,6 +48,8 @@ const changePasswordSchema = z.object({
 router.post(
   '/login',
   asyncHandler(async (req, res: Response) => {
+    if (!checkLoginRateLimit(req, res)) return;
+
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.errors[0]?.message || 'Invalid credentials' });
@@ -49,7 +78,7 @@ router.post(
     res.cookie(COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
+      secure: process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL),
       maxAge: 12 * 60 * 60 * 1000,
     });
 
@@ -67,7 +96,7 @@ router.post('/logout', (_req, res: Response) => {
   res.clearCookie(COOKIE_NAME, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL),
   });
   res.json({ message: 'Logged out successfully' });
 });

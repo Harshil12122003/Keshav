@@ -10,7 +10,18 @@ export interface AuthRequest extends Request {
   admin?: AuthAdmin;
 }
 
-export const JWT_SECRET = process.env.JWT_SECRET || 'baps-swaminarayan-attendance-secret-key-2026';
+function resolveJwtSecret(): string {
+  const configured = process.env.JWT_SECRET?.trim();
+  if (configured && configured.length >= 16) {
+    return configured;
+  }
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+    throw new Error('JWT_SECRET must be configured in production (min 16 characters)');
+  }
+  return 'baps-dev-only-jwt-secret-change-in-production';
+}
+
+export const JWT_SECRET = resolveJwtSecret();
 export const COOKIE_NAME = 'baps_admin_token';
 
 export function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void {

@@ -4,15 +4,22 @@ import { AttendanceStatus, TodayAttendanceStatus } from '../../types/attendance'
 interface AttendanceActionsProps {
   currentStatus: TodayAttendanceStatus;
   saving: boolean;
+  disabled?: boolean;
   onMark: (status: AttendanceStatus) => void;
 }
 
-export function AttendanceActions({ currentStatus, saving, onMark }: AttendanceActionsProps) {
+export function AttendanceActions({
+  currentStatus,
+  saving,
+  disabled = false,
+  onMark,
+}: AttendanceActionsProps) {
+  const isDisabled = saving || disabled;
   return (
     <div className="flex items-center justify-end gap-2">
       <button
         type="button"
-        disabled={saving}
+        disabled={isDisabled}
         onClick={() => onMark('Present')}
         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-50 ${
           currentStatus === 'Present'
@@ -26,7 +33,7 @@ export function AttendanceActions({ currentStatus, saving, onMark }: AttendanceA
 
       <button
         type="button"
-        disabled={saving}
+        disabled={isDisabled}
         onClick={() => onMark('Absent')}
         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-50 ${
           currentStatus === 'Absent'

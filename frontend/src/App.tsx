@@ -8,6 +8,7 @@ import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { People } from './pages/People';
 import { TakeAttendance } from './pages/TakeAttendance';
+import { Events } from './pages/Events';
 import { AttendanceHistory } from './pages/AttendanceHistory';
 import { Reports } from './pages/Reports';
 import { Settings } from './pages/Settings';
@@ -57,6 +58,14 @@ export function App() {
               element={
                 <ProtectedRoute title="Take Attendance">
                   <TakeAttendance />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/events"
+              element={
+                <ProtectedRoute title="Sabha Events & Calendar">
+                  <Events />
                 </ProtectedRoute>
               }
             />

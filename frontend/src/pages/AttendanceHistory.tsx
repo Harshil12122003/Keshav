@@ -85,11 +85,19 @@ export function AttendanceHistory() {
     if (!editingRecord) return;
     setSavingEdit(true);
     try {
-      await attendanceService.update(editingRecord.id, {
+      const res = await attendanceService.update(editingRecord.id, {
         status: editStatus,
-        change_reason: editReason.trim() || 'Corrected from Attendance History',
+        change_reason: editReason.trim(),
       });
-      showSuccess(`Updated ${editingRecord.person_code} attendance to ${editStatus}`);
+      if (res.auto_deactivated && res.auto_deactivated_codes?.length) {
+        showSuccess(
+          `Updated ${editingRecord.person_code} to ${editStatus}. Deactivated: ${res.auto_deactivated_codes.join(', ')}`
+        );
+      } else if (res.reconciliation_notes && res.reconciliation_notes.length > 0) {
+        showSuccess(res.reconciliation_notes[0].note);
+      } else {
+        showSuccess(`Updated ${editingRecord.person_code} attendance to ${editStatus}`);
+      }
       setEditingRecord(null);
       await loadHistory();
     } catch (err) {
@@ -112,7 +120,7 @@ export function AttendanceHistory() {
     }
   };
 
-  const openPersonHistory = async (personId: number) => {
+  const openPersonHistory = async (personId: string) => {
     try {
       const res = await attendanceService.getPersonHistory(personId);
       setPersonHistory(res);

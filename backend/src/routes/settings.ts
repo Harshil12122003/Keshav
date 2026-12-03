@@ -36,7 +36,7 @@ router.put(
     const updatedPrefix = await updatePersonPrefix(parsed.data.prefix);
     res.json({
       person_id_prefix: updatedPrefix,
-      message: `Updated ID series to ${updatedPrefix}-001... for all members`,
+      message: `Updated ID prefix to ${updatedPrefix} for future registrations (existing member IDs remain permanent)`,
     });
   })
 );

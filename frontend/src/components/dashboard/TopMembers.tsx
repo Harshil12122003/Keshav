@@ -1,4 +1,4 @@
-import { Trophy, Clock } from 'lucide-react';
+import { Trophy } from 'lucide-react';
 import { TopMember, TopPeriod } from '../../types/attendance';
 
 interface TopMembersProps {
@@ -22,10 +22,10 @@ export function TopMembers({ members, period, onPeriodChange }: TopMembersProps)
           <Trophy className="h-4 w-4 text-saffron-600 shrink-0" />
           <div>
             <h3 className="text-sm font-semibold text-charcoal-900">
-              Top 5 Punctual &amp; Regular Members
+              Top 5 Regular Members
             </h3>
             <p className="text-xs text-charcoal-700/70">
-              Ranked by maximum attendance &amp; earliest arrival time
+              Ranked by present count &amp; attendance percentage across completed Sabhas
             </p>
           </div>
         </div>
@@ -50,7 +50,7 @@ export function TopMembers({ members, period, onPeriodChange }: TopMembersProps)
 
       {members.length === 0 ? (
         <div className="p-8 text-center text-sm text-charcoal-700/70">
-          No attendance records available for this period yet.
+          No completed Sabha attendance records available for this period yet.
         </div>
       ) : (
         <>
@@ -77,7 +77,7 @@ export function TopMembers({ members, period, onPeriodChange }: TopMembersProps)
                       {m.full_name}
                     </p>
                     <p className="text-xs text-charcoal-700/75 font-mono">
-                      {m.person_code} • {m.avg_arrival_time}
+                      {m.person_code}
                     </p>
                   </div>
                 </div>
@@ -99,11 +99,10 @@ export function TopMembers({ members, period, onPeriodChange }: TopMembersProps)
               <thead>
                 <tr className="border-b border-cream-200 text-xs font-semibold text-charcoal-700 bg-cream-50/40">
                   <th className="py-3 px-4">Rank</th>
-                  <th className="py-3 px-4">Person ID</th>
+                  <th className="py-3 px-4">Member ID</th>
                   <th className="py-3 px-4">Full Name</th>
                   <th className="py-3 px-4">Present</th>
                   <th className="py-3 px-4">Attendance %</th>
-                  <th className="py-3 px-4">Avg Arrival Time (IST)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cream-200/70 text-sm">
@@ -135,12 +134,6 @@ export function TopMembers({ members, period, onPeriodChange }: TopMembersProps)
                     <td className="py-3 px-4">
                       <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                         {m.attendance_percentage}%
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 font-mono text-xs text-charcoal-800">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5 text-saffron-600" />
-                        {m.avg_arrival_time}
                       </span>
                     </td>
                   </tr>

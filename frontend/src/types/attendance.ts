@@ -4,6 +4,7 @@ export type TodayAttendanceStatus = AttendanceStatus | 'Not Marked';
 export interface TodayAttendanceSummary {
   total_registered: number;
   total_active: number;
+  total_inactive?: number;
   present_count: number;
   absent_count: number;
   remaining_count: number;
@@ -11,8 +12,9 @@ export interface TodayAttendanceSummary {
 }
 
 export interface TodayAttendanceRow {
-  person_id: number;
+  person_id: string;
   person_code: string;
+  member_code?: string;
   full_name: string;
   mobile_number: string | null;
   attendance_id: number | null;
@@ -23,10 +25,16 @@ export interface TodayAttendanceRow {
 
 export interface AttendanceRecord {
   id: number;
-  person_id: number;
+  person_id: string;
   person_code: string;
+  member_code?: string;
   full_name: string;
   person_status?: string;
+  event_id: string;
+  event_name: string;
+  event_date?: string;
+  start_time?: string | null;
+  event_status?: string;
   session_id: number;
   session_name: string;
   attendance_date: string;
@@ -52,11 +60,10 @@ export interface AttendanceAuditLog {
 export type TopPeriod = '1m' | '3m' | '6m' | 'all';
 
 export interface TopMember {
-  person_id: number;
+  person_id: string;
   person_code: string;
   full_name: string;
   present_count: number;
   total_marked: number;
   attendance_percentage: number;
-  avg_arrival_time: string;
 }

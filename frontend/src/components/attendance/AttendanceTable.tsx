@@ -5,11 +5,17 @@ import { AttendanceActions } from './AttendanceActions';
 
 interface AttendanceTableProps {
   rows: TodayAttendanceRow[];
-  savingPersonId: number | null;
-  onMark: (personId: number, status: AttendanceStatus) => void;
+  savingPersonId: string | null;
+  disabled?: boolean;
+  onMark: (personId: string, status: AttendanceStatus) => void;
 }
 
-export function AttendanceTable({ rows, savingPersonId, onMark }: AttendanceTableProps) {
+export function AttendanceTable({
+  rows,
+  savingPersonId,
+  disabled = false,
+  onMark,
+}: AttendanceTableProps) {
   if (rows.length === 0) {
     return (
       <div className="bg-white rounded-2xl border border-cream-200 p-10 text-center text-sm text-charcoal-700/70">
@@ -51,6 +57,7 @@ export function AttendanceTable({ rows, savingPersonId, onMark }: AttendanceTabl
               <AttendanceActions
                 currentStatus={row.attendance_status}
                 saving={savingPersonId === row.person_id}
+                disabled={disabled}
                 onMark={(status) => onMark(row.person_id, status)}
               />
             </div>
@@ -98,6 +105,7 @@ export function AttendanceTable({ rows, savingPersonId, onMark }: AttendanceTabl
                   <AttendanceActions
                     currentStatus={row.attendance_status}
                     saving={savingPersonId === row.person_id}
+                    disabled={disabled}
                     onMark={(status) => onMark(row.person_id, status)}
                   />
                 </td>

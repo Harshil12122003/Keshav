@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
-import { execute, query, queryOne, withTransaction } from '../db/database';
+import { execute, query, queryOne } from '../db/database';
 import { AuthRequest, requireAuth } from '../middleware/auth';
 import { asyncHandler } from '../utils/asyncHandler';
 
@@ -40,10 +40,9 @@ router.post(
       return;
     }
 
-    const nowIso = new Date().toISOString();
     const created = await queryOne(
-      'INSERT INTO sessions (session_name, description, created_at) VALUES ($1, $2, $3) RETURNING *',
-      [session_name, description || null, nowIso]
+      'INSERT INTO sessions (session_name, description) VALUES ($1, $2) RETURNING *',
+      [session_name, description || null]
     );
 
     res.status(201).json({ session: created });
@@ -109,21 +108,23 @@ router.delete(
 
     const totalRow = await queryOne<{ cnt: number }>('SELECT COUNT(*)::int as cnt FROM sessions');
     if ((totalRow?.cnt ?? 0) <= 1) {
-      res.status(400).json({ error: 'At least one attendance session must remain.' });
+      res.status(400).json({ error: 'At least one session category must remain.' });
       return;
     }
 
-    await withTransaction(async (client) => {
-      await execute(
-        'DELETE FROM attendance_audit_logs WHERE attendance_id IN (SELECT id FROM attendance WHERE session_id = $1)',
-        [id],
-        client
-      );
-      await execute('DELETE FROM attendance WHERE session_id = $1', [id], client);
-      await execute('DELETE FROM sessions WHERE id = $1', [id], client);
-    });
+    const eventRef = await queryOne<{ cnt: number }>(
+      'SELECT COUNT(*)::int AS cnt FROM sabha_events WHERE session_id = $1',
+      [id]
+    );
+    if ((eventRef?.cnt ?? 0) > 0) {
+      res.status(409).json({
+        error: `Cannot delete "${existing.session_name}" because ${eventRef!.cnt} Sabha event(s) reference it.`,
+      });
+      return;
+    }
 
-    res.json({ message: `Deleted session "${existing.session_name}"` });
+    await execute('DELETE FROM sessions WHERE id = $1', [id]);
+    res.json({ message: `Deleted session category "${existing.session_name}"` });
   })
 );
 

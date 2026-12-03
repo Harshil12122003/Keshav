@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
 import { reportService, ReportResponse } from '../services/reportService';
+import { eventService } from '../services/eventService';
 import { sessionService } from '../services/sessionService';
 import { peopleService } from '../services/peopleService';
 import { useToast } from '../hooks/useToast';
+import { SabhaEvent } from '../types/event';
 import { Session } from '../types/session';
 import { Person } from '../types/person';
 import { formatKolkataDate, formatKolkataTime, getTodayKolkataDate } from '../utils/dateFormat';
@@ -11,7 +13,7 @@ import { Button } from '../components/common/Button';
 import { SearchBar } from '../components/common/SearchBar';
 import { StatusBadge } from '../components/common/StatusBadge';
 
-type ReportType = 'daily' | 'weekly' | 'monthly' | 'individual' | 'session';
+type ReportType = 'daily' | 'weekly' | 'monthly' | 'individual' | 'event';
 
 export function Reports() {
   const { showError } = useToast();
@@ -20,10 +22,12 @@ export function Reports() {
   const [date, setDate] = useState(getTodayKolkataDate());
   const [month, setMonth] = useState(getTodayKolkataDate().slice(0, 7));
   const [sessionId, setSessionId] = useState<string>('');
+  const [eventId, setEventId] = useState<string>('');
   const [personId, setPersonId] = useState<string>('');
   const [personSearch, setPersonSearch] = useState<string>('');
 
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [events, setEvents] = useState<SabhaEvent[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [report, setReport] = useState<ReportResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -56,12 +60,16 @@ export function Reports() {
   };
 
   useEffect(() => {
-    Promise.all([sessionService.list(), peopleService.list()])
-      .then(([sessRes, pplRes]) => {
+    Promise.all([sessionService.list(), eventService.list(), peopleService.list()])
+      .then(([sessRes, evtRes, pplRes]) => {
         setSessions(sessRes.sessions);
+        setEvents(evtRes.events);
         setPeople(pplRes.people);
+        if (evtRes.events.length > 0 && !eventId) {
+          setEventId(evtRes.events[0].id);
+        }
         if (pplRes.people.length > 0 && !personId) {
-          setPersonId(String(pplRes.people[0].id));
+          setPersonId(pplRes.people[0].id);
         }
       })
       .catch(() => {});
@@ -72,8 +80,15 @@ export function Reports() {
     try {
       const sId = sessionId ? Number(sessionId) : undefined;
       let res: ReportResponse;
-      if (reportType === 'daily' || reportType === 'session') {
+      if (reportType === 'daily') {
         res = await reportService.getDaily(date, sId);
+      } else if (reportType === 'event') {
+        if (!eventId) {
+          setReport(null);
+          setLoading(false);
+          return;
+        }
+        res = await reportService.getEvent(eventId);
       } else if (reportType === 'weekly') {
         res = await reportService.getWeekly(date, undefined, undefined, sId);
       } else if (reportType === 'monthly') {
@@ -84,7 +99,7 @@ export function Reports() {
           setLoading(false);
           return;
         }
-        res = await reportService.getIndividual(Number(personId), undefined, undefined, sId);
+        res = await reportService.getIndividual(personId, undefined, undefined, sId);
       }
       setReport(res);
     } catch (err) {
@@ -92,7 +107,7 @@ export function Reports() {
     } finally {
       setLoading(false);
     }
-  }, [reportType, date, month, sessionId, personId, showError]);
+  }, [reportType, date, month, sessionId, eventId, personId, showError]);
 
   useEffect(() => {
     fetchReport();
@@ -119,7 +134,8 @@ export function Reports() {
       date,
       month,
       sessionId: sessionId ? Number(sessionId) : undefined,
-      personId: reportType === 'individual' && personId ? Number(personId) : undefined,
+      eventId: reportType === 'event' && eventId ? eventId : undefined,
+      personId: reportType === 'individual' && personId ? personId : undefined,
     });
     window.open(url, '_blank');
   };
@@ -143,7 +159,7 @@ export function Reports() {
               { id: 'weekly', label: 'Weekly Report', shortLabel: 'Weekly' },
               { id: 'monthly', label: 'Monthly Report', shortLabel: 'Monthly' },
               { id: 'individual', label: 'Individual Report', shortLabel: 'Person' },
-              { id: 'session', label: 'Session-wise Report', shortLabel: 'Session' },
+              { id: 'event', label: 'Event-wise Report', shortLabel: 'Event' },
             ] as const
           ).map((t) => (
             <button
@@ -163,7 +179,7 @@ export function Reports() {
 
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3 w-full lg:w-auto">
-            {(reportType === 'daily' || reportType === 'weekly' || reportType === 'session') && (
+            {(reportType === 'daily' || reportType === 'weekly') && (
               <div className="w-full sm:w-auto">
                 <label className="block text-xs font-medium text-charcoal-700 mb-1">
                   {reportType === 'weekly' ? 'Week Containing Date' : 'Select Date'}
@@ -202,6 +218,25 @@ export function Reports() {
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+
+            {reportType === 'event' && (
+              <div className="w-full sm:w-auto">
+                <label className="block text-xs font-medium text-charcoal-700 mb-1">
+                  Select Sabha Event
+                </label>
+                <select
+                  value={eventId}
+                  onChange={(e) => setEventId(e.target.value)}
+                  className="w-full sm:w-auto rounded-xl border border-cream-200 bg-white px-3 py-2 text-sm text-charcoal-900 focus:outline-none focus:ring-2 focus:ring-saffron-500/30"
+                >
+                  {events.map((ev) => (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.event_name} ({formatKolkataDate(ev.event_date)})
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
 

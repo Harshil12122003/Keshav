@@ -1,11 +1,12 @@
-import React, { useMemo, useState } from 'react';
-import { CalendarDays, CheckCheck, Loader2, Plus } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { CalendarDays, CheckCheck, CheckCircle2, Loader2, Plus } from 'lucide-react';
 import { useAttendance } from '../hooks/useAttendance';
 import { useToast } from '../hooks/useToast';
 import { attendanceService } from '../services/attendanceService';
-import { sessionService } from '../services/sessionService';
+import { eventService } from '../services/eventService';
 import { AttendanceStatus, TodayAttendanceStatus } from '../types/attendance';
-import { formatKolkataDate } from '../utils/dateFormat';
+import { formatKolkataDate, getTodayKolkataDate } from '../utils/dateFormat';
 import { AttendanceSummary } from '../components/attendance/AttendanceSummary';
 import { AttendanceTable } from '../components/attendance/AttendanceTable';
 import { SearchBar } from '../components/common/SearchBar';
@@ -16,33 +17,52 @@ import { Input } from '../components/common/Input';
 type FilterTab = 'All' | TodayAttendanceStatus;
 
 export function TakeAttendance() {
+  const [searchParams] = useSearchParams();
+  const initialEventId = searchParams.get('eventId') || undefined;
+
   const {
-    date,
-    setDate,
     sessions,
-    sessionId,
-    setSessionId,
+    events,
+    eventId,
+    setEventId,
     data,
     loading,
     error,
     refresh,
-    refreshSessions,
-  } = useAttendance();
+    refreshEvents,
+  } = useAttendance(initialEventId);
   const { showSuccess, showError } = useToast();
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterTab>('All');
-  const [savingPersonId, setSavingPersonId] = useState<number | null>(null);
+  const [savingPersonId, setSavingPersonId] = useState<string | null>(null);
 
   // Bulk confirmation state
   const [bulkConfirmStatus, setBulkConfirmStatus] = useState<AttendanceStatus | null>(null);
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
 
-  // New session modal state
-  const [sessionModalOpen, setSessionModalOpen] = useState(false);
-  const [newSessionName, setNewSessionName] = useState('');
-  const [newSessionDesc, setNewSessionDesc] = useState('');
-  const [creatingSession, setCreatingSession] = useState(false);
+  // Event finalization confirmation state
+  const [completeModalOpen, setCompleteModalOpen] = useState(false);
+  const [completingEvent, setCompletingEvent] = useState(false);
+
+  // New event modal state
+  const [eventModalOpen, setEventModalOpen] = useState(false);
+  const [newSessionId, setNewSessionId] = useState<number>(1);
+  const [newEventName, setNewEventName] = useState('Weekly Sabha');
+  const [newEventDate, setNewEventDate] = useState(getTodayKolkataDate());
+  const [newStartTime, setNewStartTime] = useState('19:00');
+  const [newEndTime, setNewEndTime] = useState('21:00');
+  const [creatingEvent, setCreatingEvent] = useState(false);
+
+  useEffect(() => {
+    if (sessions.length > 0) {
+      setNewSessionId((prev) => prev || sessions[0].id);
+    }
+  }, [sessions]);
+
+  const currentEvent = data?.event ?? events.find((e) => e.id === eventId) ?? null;
+  const isEventLocked =
+    currentEvent?.status === 'Completed' || currentEvent?.status === 'Cancelled';
 
   const filteredRows = useMemo(() => {
     const all = data?.records ?? [];
@@ -74,28 +94,19 @@ export function TakeAttendance() {
     [data?.records]
   );
 
-  const handleMarkSingle = async (personId: number, status: AttendanceStatus) => {
-    if (!sessionId) {
-      showError('Please select an attendance session first.');
+  const handleMarkSingle = async (personId: string, status: AttendanceStatus) => {
+    if (!eventId) {
+      showError('Please select or schedule a Sabha event first.');
       return;
     }
     setSavingPersonId(personId);
     try {
       const res = await attendanceService.mark({
         person_id: personId,
-        session_id: sessionId,
-        attendance_date: date,
+        event_id: eventId,
         status,
       });
-      if (res.auto_deactivated) {
-        showSuccess(
-          `${res.record.person_code} (${res.record.full_name}) marked Absent & moved to Inactive (4 consecutive absences)`
-        );
-      } else {
-        showSuccess(
-          `${res.record.person_code} (${res.record.full_name}) marked ${status}`
-        );
-      }
+      showSuccess(`${res.record.person_code} (${res.record.full_name}) marked ${status}`);
       await refresh();
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Failed to save attendance');
@@ -105,13 +116,12 @@ export function TakeAttendance() {
   };
 
   const handleBulkConfirm = async () => {
-    if (!bulkConfirmStatus || !sessionId || unMarkedIds.length === 0) return;
+    if (!bulkConfirmStatus || !eventId || unMarkedIds.length === 0) return;
     setBulkSubmitting(true);
     try {
       const res = await attendanceService.bulkMark({
         person_ids: unMarkedIds,
-        session_id: sessionId,
-        attendance_date: date,
+        event_id: eventId,
         status: bulkConfirmStatus,
         change_reason: `Bulk marked remaining as ${bulkConfirmStatus}`,
       });
@@ -125,25 +135,50 @@ export function TakeAttendance() {
     }
   };
 
-  const handleCreateSession = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newSessionName.trim()) return;
-    setCreatingSession(true);
+  const handleFinalizeEvent = async () => {
+    if (!eventId) return;
+    setCompletingEvent(true);
     try {
-      const res = await sessionService.create({
-        session_name: newSessionName.trim(),
-        description: newSessionDesc.trim(),
-      });
-      showSuccess(`Session "${res.session.session_name}" created`);
-      setNewSessionName('');
-      setNewSessionDesc('');
-      setSessionModalOpen(false);
-      await refreshSessions();
-      setSessionId(res.session.id);
+      const res = await eventService.complete(eventId);
+      if (res.auto_deactivated_codes.length > 0) {
+        showSuccess(
+          `Event finalized. Marked ${res.auto_marked_absent} absent; deactivated (4 absences): ${res.auto_deactivated_codes.join(', ')}`
+        );
+      } else {
+        showSuccess(
+          `Event finalized. Marked ${res.auto_marked_absent} unmarked member(s) as Absent.`
+        );
+      }
+      setCompleteModalOpen(false);
+      await Promise.all([refreshEvents(), refresh()]);
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Failed to create session');
+      showError(err instanceof Error ? err.message : 'Failed to finalize event');
     } finally {
-      setCreatingSession(false);
+      setCompletingEvent(false);
+    }
+  };
+
+  const handleCreateEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newEventName.trim()) return;
+    setCreatingEvent(true);
+    try {
+      const res = await eventService.create({
+        session_id: newSessionId,
+        event_name: newEventName.trim(),
+        event_date: newEventDate,
+        start_time: newStartTime || null,
+        end_time: newEndTime || null,
+        counts_for_absence: true,
+      });
+      showSuccess(`Scheduled "${res.event.event_name}"`);
+      setEventModalOpen(false);
+      await refreshEvents();
+      setEventId(res.event.id);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Failed to schedule event');
+    } finally {
+      setCreatingEvent(false);
     }
   };
 
@@ -158,7 +193,7 @@ export function TakeAttendance() {
 
   return (
     <div className="space-y-5">
-      {/* Top Session & Date Controls */}
+      {/* Top Event Controls */}
       <div className="bg-white rounded-2xl border border-cream-200 p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="h-10 w-10 rounded-xl bg-saffron-50 border border-saffron-200 text-saffron-600 flex items-center justify-center shrink-0">
@@ -166,59 +201,88 @@ export function TakeAttendance() {
           </div>
           <div>
             <h3 className="text-sm font-semibold text-charcoal-900">
-              {formatKolkataDate(date)} • {data?.session?.session_name || 'Select Session'}
+              {currentEvent ? currentEvent.event_name : 'Select a Sabha Event'}
             </h3>
+            <p className="text-xs text-charcoal-700/75">
+              {currentEvent
+                ? `${formatKolkataDate(currentEvent.event_date)}${
+                    currentEvent.start_time ? ` • ${currentEvent.start_time.slice(0, 5)} IST` : ''
+                  } • Status: ${currentEvent.status}`
+                : 'No event selected'}
+            </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="rounded-xl border border-cream-200 bg-cream-50 px-3 py-2 text-sm text-charcoal-900 focus:outline-none focus:ring-2 focus:ring-saffron-500/30"
-            aria-label="Attendance date"
-          />
-
           <select
-            value={sessionId ?? ''}
-            onChange={(e) => setSessionId(Number(e.target.value))}
-            className="rounded-xl border border-cream-200 bg-cream-50 px-3 py-2 text-sm text-charcoal-900 focus:outline-none focus:ring-2 focus:ring-saffron-500/30"
-            aria-label="Attendance session"
+            value={eventId ?? ''}
+            onChange={(e) => setEventId(e.target.value)}
+            className="rounded-xl border border-cream-200 bg-cream-50 px-3 py-2 text-sm text-charcoal-900 focus:outline-none focus:ring-2 focus:ring-saffron-500/30 max-w-xs"
+            aria-label="Select Sabha event"
           >
-            {sessions.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.session_name}
-              </option>
-            ))}
+            {events.length === 0 ? (
+              <option value="">No Sabha events</option>
+            ) : (
+              events.map((ev) => (
+                <option key={ev.id} value={ev.id}>
+                  {ev.event_name} — {formatKolkataDate(ev.event_date)} ({ev.status})
+                </option>
+              ))
+            )}
           </select>
 
           <Button
             type="button"
             variant="outline"
             size="md"
-            onClick={() => setSessionModalOpen(true)}
+            onClick={() => setEventModalOpen(true)}
           >
             <Plus className="h-4 w-4" />
-            New Session
+            New Event
           </Button>
+
+          {currentEvent && !isEventLocked && (
+            <Button
+              type="button"
+              size="md"
+              onClick={() => setCompleteModalOpen(true)}
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Finalize Event
+            </Button>
+          )}
         </div>
       </div>
 
-      {/* Live Summary */}
+      {currentEvent?.status === 'Completed' && (
+        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs sm:text-sm text-emerald-900">
+          This Sabha event is <strong>Completed</strong>. To correct a record, use{' '}
+          <strong>Attendance History</strong> (requires a correction reason) or reopen the event in{' '}
+          <strong>Sabha Events</strong>.
+        </div>
+      )}
+
+      {currentEvent?.status === 'Cancelled' && (
+        <div className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-xs sm:text-sm text-red-900">
+          This Sabha event is <strong>Cancelled</strong> and does not accept attendance.
+        </div>
+      )}
+
+      {/* Summary Bar */}
       <AttendanceSummary summary={summary} />
 
-      {/* Search, Filter & Bulk Actions */}
+      {/* Search, Filter Tabs, and Bulk Actions */}
       <div className="bg-white rounded-2xl border border-cream-200 p-4 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex flex-1 flex-col sm:flex-row gap-3">
           <SearchBar
             value={search}
             onChange={setSearch}
-            placeholder="Search by Person ID or name..."
+            placeholder="Search by Member ID or Name..."
             className="sm:w-72"
           />
-          <div className="flex flex-wrap items-center gap-1.5 bg-cream-50 p-1 rounded-xl border border-cream-200 self-start">
-            {(['All', 'Present', 'Absent', 'Not Marked'] as const).map((tab) => (
+
+          <div className="flex flex-wrap items-center gap-1 bg-cream-50 p-1 rounded-xl border border-cream-200 self-start">
+            {(['All', 'Not Marked', 'Present', 'Absent'] as const).map((tab) => (
               <button
                 key={tab}
                 onClick={() => setFilter(tab)}
@@ -234,44 +298,49 @@ export function TakeAttendance() {
           </div>
         </div>
 
-        {unMarkedIds.length > 0 && (
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="success"
-              onClick={() => setBulkConfirmStatus('Present')}
-            >
-              <CheckCheck className="h-4 w-4" />
-              Mark Remaining Present ({unMarkedIds.length})
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setBulkConfirmStatus('Absent')}
-            >
-              Mark Remaining Absent ({unMarkedIds.length})
-            </Button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={unMarkedIds.length === 0 || isEventLocked}
+            onClick={() => setBulkConfirmStatus('Present')}
+          >
+            <CheckCheck className="h-4 w-4 text-emerald-600" />
+            Mark All Remaining Present ({unMarkedIds.length})
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={unMarkedIds.length === 0 || isEventLocked}
+            onClick={() => setBulkConfirmStatus('Absent')}
+          >
+            Mark All Remaining Absent ({unMarkedIds.length})
+          </Button>
+        </div>
       </div>
 
       {/* Attendance Table */}
       {loading && !data ? (
         <div className="bg-white rounded-2xl border border-cream-200 p-12 flex items-center justify-center text-charcoal-700">
           <Loader2 className="h-5 w-5 animate-spin text-saffron-600 mr-2" />
-          <span>Loading attendance sheet...</span>
+          <span>Loading eligible members...</span>
         </div>
-      ) : error && !data ? (
+      ) : error ? (
         <div className="bg-white rounded-2xl border border-red-200 p-6 text-center">
           <p className="text-sm text-red-700 mb-3">{error}</p>
           <Button variant="outline" size="sm" onClick={refresh}>
             Retry
           </Button>
         </div>
+      ) : !currentEvent ? (
+        <div className="bg-white rounded-2xl border border-cream-200 p-10 text-center text-sm text-charcoal-700/75">
+          Schedule a Sabha event using <strong>New Event</strong> to begin marking attendance.
+        </div>
       ) : (
         <AttendanceTable
           rows={filteredRows}
           savingPersonId={savingPersonId}
+          disabled={isEventLocked}
           onMark={handleMarkSingle}
         />
       )}
@@ -284,53 +353,107 @@ export function TakeAttendance() {
       >
         <div className="space-y-4">
           <p className="text-sm text-charcoal-800">
-            Are you sure you want to mark all{' '}
-            <strong className="text-saffron-700">{unMarkedIds.length}</strong> remaining unmarked
-            people as <strong>{bulkConfirmStatus}</strong> for{' '}
-            <strong>{data?.session?.session_name}</strong> on{' '}
-            <strong>{formatKolkataDate(date)}</strong>?
+            Mark all <strong>{unMarkedIds.length}</strong> remaining unmarked members as{' '}
+            <strong className={bulkConfirmStatus === 'Present' ? 'text-emerald-700' : 'text-red-700'}>
+              {bulkConfirmStatus}
+            </strong>{' '}
+            for <strong>{currentEvent?.event_name}</strong> ({formatKolkataDate(currentEvent?.event_date || '')})?
           </p>
-          <div className="flex justify-end gap-3 pt-2">
-            <Button variant="outline" onClick={() => setBulkConfirmStatus(null)}>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setBulkConfirmStatus(null)}>
               Cancel
             </Button>
-            <Button
-              variant={bulkConfirmStatus === 'Present' ? 'success' : 'danger'}
-              loading={bulkSubmitting}
-              onClick={handleBulkConfirm}
-            >
-              Confirm Bulk {bulkConfirmStatus}
+            <Button loading={bulkSubmitting} onClick={handleBulkConfirm}>
+              Confirm Bulk Mark
             </Button>
           </div>
         </div>
       </Modal>
 
-      {/* Create Session Modal */}
+      {/* Finalize Event Confirmation Modal */}
       <Modal
-        isOpen={sessionModalOpen}
-        onClose={() => setSessionModalOpen(false)}
-        title="Create Attendance Session"
+        isOpen={completeModalOpen}
+        onClose={() => setCompleteModalOpen(false)}
+        title="Finalize & Complete Sabha Event"
       >
-        <form onSubmit={handleCreateSession} className="space-y-4">
-          <Input
-            label="Session Name"
-            required
-            value={newSessionName}
-            onChange={(e) => setNewSessionName(e.target.value)}
-            placeholder="e.g., Tuesday Weekly Sabha"
-          />
-          <Input
-            label="Description"
-            value={newSessionDesc}
-            onChange={(e) => setNewSessionDesc(e.target.value)}
-            placeholder="Optional description"
-          />
-          <div className="flex justify-end gap-3 pt-2">
-            <Button type="button" variant="outline" onClick={() => setSessionModalOpen(false)}>
+        <div className="space-y-4">
+          <p className="text-sm text-charcoal-800">
+            Are you sure you want to finalize <strong>{currentEvent?.event_name}</strong> (
+            {formatKolkataDate(currentEvent?.event_date || '')})?
+          </p>
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-900 space-y-1">
+            <p>
+              • <strong>{summary.remaining_count}</strong> unmarked eligible member(s) will be
+              recorded as <strong>Absent</strong>.
+            </p>
+            <p>• Existing Present/Absent records will be preserved.</p>
+            <p>• The event will be locked as <strong>Completed</strong> and the 4-absence rule will be evaluated.</p>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setCompleteModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" loading={creatingSession}>
-              Create Session
+            <Button loading={completingEvent} onClick={handleFinalizeEvent}>
+              Confirm &amp; Finalize
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* New Event Modal */}
+      <Modal
+        isOpen={eventModalOpen}
+        onClose={() => setEventModalOpen(false)}
+        title="Schedule New Sabha Event"
+      >
+        <form onSubmit={handleCreateEvent} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="block text-sm font-medium text-charcoal-800">Category</label>
+            <select
+              value={newSessionId}
+              onChange={(e) => setNewSessionId(Number(e.target.value))}
+              className="w-full rounded-xl border border-cream-200 bg-white px-3.5 py-2.5 text-sm text-charcoal-900 focus:outline-none focus:ring-2 focus:ring-saffron-500/30"
+            >
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.session_name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Input
+            label="Event Name *"
+            value={newEventName}
+            onChange={(e) => setNewEventName(e.target.value)}
+            required
+          />
+          <Input
+            label="Event Date (IST) *"
+            type="date"
+            value={newEventDate}
+            onChange={(e) => setNewEventDate(e.target.value)}
+            required
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              label="Start Time (IST)"
+              type="time"
+              value={newStartTime}
+              onChange={(e) => setNewStartTime(e.target.value)}
+            />
+            <Input
+              label="End Time (IST)"
+              type="time"
+              value={newEndTime}
+              onChange={(e) => setNewEndTime(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={() => setEventModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={creatingEvent}>
+              Schedule Event
             </Button>
           </div>
         </form>

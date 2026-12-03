@@ -7,7 +7,9 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc --noEmit && esbuild src/server.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/server.js --external:pdfkit",
     "start": "node dist/server.js",
-    "seed": "tsx src/db/seed.ts"
+    "seed": "tsx src/db/seed.ts",
+    "migrate": "tsx src/db/seed.ts",
+    "test": "tsx --test src/tests/*.test.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

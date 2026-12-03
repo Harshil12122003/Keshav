@@ -3,6 +3,7 @@ dist/
 backend/data/*.db
 backend/data/*.db-wal
 backend/data/*.db-shm
+backend/backups/
 .env
 .env.local
 *.log
