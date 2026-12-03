@@ -194,30 +194,30 @@ export function TakeAttendance() {
   return (
     <div className="space-y-5">
       {/* Top Event Controls */}
-      <div className="bg-white rounded-2xl border border-cream-200 p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+      <div className="bg-white rounded-2xl border border-cream-200 p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 overflow-hidden">
+        <div className="flex items-center gap-3 min-w-0">
           <div className="h-10 w-10 rounded-xl bg-saffron-50 border border-saffron-200 text-saffron-600 flex items-center justify-center shrink-0">
             <CalendarDays className="h-5 w-5" />
           </div>
-          <div>
-            <h3 className="text-sm font-semibold text-charcoal-900">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-charcoal-900 truncate">
               {currentEvent ? currentEvent.event_name : 'Select a Sabha Event'}
             </h3>
-            <p className="text-xs text-charcoal-700/75">
+            <p className="text-xs text-charcoal-700/75 truncate">
               {currentEvent
                 ? `${formatKolkataDate(currentEvent.event_date)}${
                     currentEvent.start_time ? ` • ${currentEvent.start_time.slice(0, 5)} IST` : ''
-                  } • Status: ${currentEvent.status}`
+                  } • ${currentEvent.status}`
                 : 'No event selected'}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 w-full lg:w-auto">
           <select
             value={eventId ?? ''}
             onChange={(e) => setEventId(e.target.value)}
-            className="rounded-xl border border-cream-200 bg-cream-50 px-3 py-2 text-sm text-charcoal-900 focus:outline-none focus:ring-2 focus:ring-saffron-500/30 max-w-xs"
+            className="w-full sm:w-auto sm:max-w-xs min-w-0 rounded-xl border border-cream-200 bg-cream-50 px-3 py-2 text-sm text-charcoal-900 focus:outline-none focus:ring-2 focus:ring-saffron-500/30"
             aria-label="Select Sabha event"
           >
             {events.length === 0 ? (
@@ -225,46 +225,49 @@ export function TakeAttendance() {
             ) : (
               events.map((ev) => (
                 <option key={ev.id} value={ev.id}>
-                  {ev.event_name} — {formatKolkataDate(ev.event_date)} ({ev.status})
+                  {ev.event_name} ({ev.event_date}) • {ev.status}
                 </option>
               ))
             )}
           </select>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="md"
-            onClick={() => setEventModalOpen(true)}
-          >
-            <Plus className="h-4 w-4" />
-            New Event
-          </Button>
-
-          {currentEvent && !isEventLocked && (
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
+              variant="outline"
               size="md"
-              onClick={() => setCompleteModalOpen(true)}
+              className="flex-1 sm:flex-initial"
+              onClick={() => setEventModalOpen(true)}
             >
-              <CheckCircle2 className="h-4 w-4" />
-              Finalize Event
+              <Plus className="h-4 w-4" />
+              New Event
             </Button>
-          )}
+
+            {currentEvent && !isEventLocked && (
+              <Button
+                type="button"
+                size="md"
+                className="flex-1 sm:flex-initial"
+                onClick={() => setCompleteModalOpen(true)}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                Finalize Event
+              </Button>
+            )}
+          </div>
         </div>
       </div>
 
       {currentEvent?.status === 'Completed' && (
-        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs sm:text-sm text-emerald-900">
-          This Sabha event is <strong>Completed</strong>. To correct a record, use{' '}
-          <strong>Attendance History</strong> (requires a correction reason) or reopen the event in{' '}
+        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs sm:text-sm text-emerald-900">
+          <strong>Completed</strong> — edit in <strong>Attendance History</strong> or reopen in{' '}
           <strong>Sabha Events</strong>.
         </div>
       )}
 
       {currentEvent?.status === 'Cancelled' && (
-        <div className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-xs sm:text-sm text-red-900">
-          This Sabha event is <strong>Cancelled</strong> and does not accept attendance.
+        <div className="rounded-2xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs sm:text-sm text-red-900">
+          <strong>Cancelled</strong> — attendance marking disabled.
         </div>
       )}
 
