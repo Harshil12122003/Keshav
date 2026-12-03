@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
 import { Person, PersonPayload, PersonStatus } from '../../types/person';
 import { formatKolkataDate, getTodayKolkataDate } from '../../utils/dateFormat';
 import { Button } from '../common/Button';
@@ -11,6 +12,19 @@ interface PersonFormProps {
   onCancel: () => void;
 }
 
+function extractIndianDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length > 10 && digits.startsWith('91')) {
+    return digits.slice(2, 12);
+  }
+  return digits.slice(0, 10);
+}
+
+function formatIndianDigits(digits: string): string {
+  if (digits.length <= 5) return digits;
+  return `${digits.slice(0, 5)} ${digits.slice(5)}`;
+}
+
 export function PersonForm({
   initialPerson,
   nextPersonCode,
@@ -18,7 +32,7 @@ export function PersonForm({
   onCancel,
 }: PersonFormProps) {
   const [fullName, setFullName] = useState('');
-  const [mobileNumber, setMobileNumber] = useState('');
+  const [mobileDigits, setMobileDigits] = useState('');
   const [address, setAddress] = useState('');
   const [status, setStatus] = useState<PersonStatus>('Active');
   const [submitting, setSubmitting] = useState(false);
@@ -27,12 +41,12 @@ export function PersonForm({
   useEffect(() => {
     if (initialPerson) {
       setFullName(initialPerson.full_name);
-      setMobileNumber(initialPerson.mobile_number || '');
+      setMobileDigits(extractIndianDigits(initialPerson.mobile_number || ''));
       setAddress(initialPerson.address || '');
       setStatus(initialPerson.status);
     } else {
       setFullName('');
-      setMobileNumber('');
+      setMobileDigits('');
       setAddress('');
       setStatus('Active');
     }
@@ -45,22 +59,28 @@ export function PersonForm({
       setError('Full name must be at least 2 characters.');
       return;
     }
+    if (mobileDigits.length > 0 && mobileDigits.length < 10) {
+      setError('Please enter a valid 10-digit mobile number (or leave it blank).');
+      return;
+    }
 
     setSubmitting(true);
     try {
       await onSubmit({
         full_name: fullName.trim(),
-        mobile_number: mobileNumber.trim(),
+        mobile_number: mobileDigits,
         address: address.trim(),
         status,
-        ...(initialPerson ? {} : { person_code: nextPersonCode }),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save person');
+      setError(err instanceof Error ? err.message : 'Failed to save member');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const isPartialMobile = mobileDigits.length > 0 && mobileDigits.length < 10;
+  const isCompleteMobile = mobileDigits.length === 10;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -72,10 +92,10 @@ export function PersonForm({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Input
-          label="Unique Person ID"
+          label="Permanent Member ID"
           value={initialPerson ? initialPerson.person_code : nextPersonCode}
           readOnly
-          helperText="Automatically generated"
+          helperText="Permanent sequential ID"
         />
         <Input
           label="Registration Date"
@@ -95,13 +115,46 @@ export function PersonForm({
         placeholder="Enter full name"
       />
 
-      <Input
-        label="Mobile Number"
-        type="tel"
-        value={mobileNumber}
-        onChange={(e) => setMobileNumber(e.target.value)}
-        placeholder="Optional (e.g., 9876543210)"
-      />
+      <div>
+        <label htmlFor="mobileNumber" className="block text-sm font-medium text-charcoal-800 mb-1.5">
+          Mobile Number
+        </label>
+        <div
+          className={`flex items-center rounded-xl border bg-white overflow-hidden transition-all ${
+            isPartialMobile
+              ? 'border-rose-400 ring-2 ring-rose-100'
+              : isCompleteMobile
+              ? 'border-emerald-400 ring-2 ring-emerald-100'
+              : 'border-cream-200 focus-within:border-saffron-600 focus-within:ring-2 focus-within:ring-saffron-500/30'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 px-3 py-2.5 bg-cream-50/70 border-r border-cream-200 shrink-0 select-none">
+            <span className="text-[11px] font-bold tracking-wide text-charcoal-700/75">IN</span>
+            <span className="text-sm font-semibold text-charcoal-800">+91</span>
+          </div>
+
+          <input
+            id="mobileNumber"
+            type="tel"
+            inputMode="numeric"
+            value={formatIndianDigits(mobileDigits)}
+            onChange={(e) => setMobileDigits(extractIndianDigits(e.target.value))}
+            placeholder="98765 43210"
+            className="w-full px-3 py-2 text-sm text-charcoal-900 placeholder:text-charcoal-700/40 focus:outline-none bg-transparent tracking-wide"
+          />
+
+          <div className="pr-2.5 shrink-0 flex items-center">
+            {isPartialMobile && (
+              <span className="px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-600 text-xs font-semibold tabular-nums">
+                {mobileDigits.length}/10
+              </span>
+            )}
+            {isCompleteMobile && (
+              <Check className="h-4 w-4 text-emerald-600 stroke-[2.5]" aria-label="Valid 10-digit number" />
+            )}
+          </div>
+        </div>
+      </div>
 
       <div>
         <label htmlFor="address" className="block text-sm font-medium text-charcoal-800 mb-1.5">
@@ -137,7 +190,7 @@ export function PersonForm({
           Cancel
         </Button>
         <Button type="submit" loading={submitting}>
-          {initialPerson ? 'Save Changes' : 'Register Person'}
+          {initialPerson ? 'Save Changes' : 'Register Member'}
         </Button>
       </div>
     </form>
