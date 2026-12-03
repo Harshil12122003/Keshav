@@ -96,15 +96,15 @@ export function Dashboard() {
 
       {/* Selected Event Attendance & Quick Actions */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white rounded-2xl border border-cream-200 p-5 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-cream-200">
-            <div className="flex items-center gap-2.5">
-              <CalendarDays className="h-5 w-5 text-saffron-600" />
-              <div>
-                <h3 className="text-sm font-semibold text-charcoal-900">
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-cream-200 p-4 sm:p-5 shadow-sm overflow-hidden">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-cream-200">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <CalendarDays className="h-5 w-5 text-saffron-600 shrink-0" />
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-charcoal-900 truncate">
                   {data?.event ? data.event.event_name : 'Sabha Event Overview'}
                 </h3>
-                <p className="text-xs text-charcoal-700/70">
+                <p className="text-xs text-charcoal-700/70 truncate">
                   {data?.event
                     ? `${formatKolkataDate(data.event.event_date)}${
                         data.event.start_time ? ` • ${data.event.start_time.slice(0, 5)} IST` : ''
@@ -117,7 +117,7 @@ export function Dashboard() {
             <select
               value={eventId ?? ''}
               onChange={(e) => setEventId(e.target.value)}
-              className="rounded-xl border border-cream-200 bg-cream-50 px-3 py-1.5 text-sm text-charcoal-900 focus:outline-none focus:ring-2 focus:ring-saffron-500/30 max-w-xs"
+              className="w-full sm:w-auto sm:max-w-xs min-w-0 rounded-xl border border-cream-200 bg-cream-50 px-3 py-2 text-sm text-charcoal-900 focus:outline-none focus:ring-2 focus:ring-saffron-500/30"
               aria-label="Select Sabha event"
             >
               {events.length === 0 ? (
@@ -155,15 +155,15 @@ export function Dashboard() {
             </div>
           </div>
 
-          <div className="mt-4 pt-4 border-t border-cream-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-4 pt-4 border-t border-cream-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-xs text-charcoal-700/80">
               Category:{' '}
               <span className="font-semibold text-charcoal-900">
                 {data?.session?.session_name || '-'}
               </span>
             </p>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" onClick={() => navigate('/events')} size="sm">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
+              <Button variant="outline" onClick={() => navigate('/events')} size="sm" className="w-full sm:w-auto">
                 <CalendarDays className="h-4 w-4" />
                 Manage Events
               </Button>
@@ -172,6 +172,7 @@ export function Dashboard() {
                   navigate(eventId ? `/take-attendance?eventId=${eventId}` : '/take-attendance')
                 }
                 size="sm"
+                className="w-full sm:w-auto"
               >
                 <ClipboardCheck className="h-4 w-4" />
                 Take Attendance
@@ -186,7 +187,7 @@ export function Dashboard() {
             <h3 className="text-sm font-semibold text-charcoal-900 pb-3 border-b border-cream-200">
               Quick Actions
             </h3>
-            <div className="mt-3 sm:mt-4 grid grid-cols-4 gap-2 lg:flex lg:flex-col lg:gap-2.5">
+            <div className="mt-3 sm:mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2 lg:flex lg:flex-col lg:gap-2.5">
               <button
                 onClick={() => navigate('/people?new=1')}
                 className="flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-1.5 lg:gap-3 px-2 py-2.5 lg:px-4 lg:py-2.5 rounded-xl bg-cream-50 hover:bg-saffron-50 border border-cream-200 hover:border-saffron-200 text-xs lg:text-sm font-medium text-charcoal-800 transition-colors text-center"
