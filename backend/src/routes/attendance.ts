@@ -391,9 +391,8 @@ router.get(
              AND se.counts_for_absence = TRUE
              AND se.event_date >= $1::date
            GROUP BY p.id, p.person_code, p.full_name
-           HAVING COUNT(CASE WHEN a.status = 'Present' THEN 1 END) > 0
-           ORDER BY present_count DESC, attendance_percentage DESC, on_time_count DESC, avg_delay_seconds ASC NULLS LAST, p.person_code ASC
-           LIMIT 5`
+           HAVING COUNT(a.id) > 0
+           ORDER BY present_count DESC, attendance_percentage DESC, on_time_count DESC, avg_delay_seconds ASC NULLS LAST, p.person_code ASC`
         : `SELECT
              p.id AS person_id,
              p.person_code,
@@ -416,9 +415,8 @@ router.get(
              AND se.status = 'Completed'
              AND se.counts_for_absence = TRUE
            GROUP BY p.id, p.person_code, p.full_name
-           HAVING COUNT(CASE WHEN a.status = 'Present' THEN 1 END) > 0
-           ORDER BY present_count DESC, attendance_percentage DESC, on_time_count DESC, avg_delay_seconds ASC NULLS LAST, p.person_code ASC
-           LIMIT 5`,
+           HAVING COUNT(a.id) > 0
+           ORDER BY present_count DESC, attendance_percentage DESC, on_time_count DESC, avg_delay_seconds ASC NULLS LAST, p.person_code ASC`,
       topStartDate ? [topStartDate] : []
     );
 
